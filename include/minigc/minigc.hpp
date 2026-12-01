@@ -9,6 +9,7 @@ namespace minigc {
 struct GCHeader {
     bool marked = false;
     GCHeader* next = nullptr;
+    std::size_t allocation_size = 0;
     virtual void trace() = 0;
     virtual ~GCHeader() = default;
 };
@@ -23,13 +24,19 @@ inline std::size_t& live_count() {
     return c;
 }
 
+inline std::size_t& live_bytes() {
+    static std::size_t bytes = 0;
+    return bytes;
+}
+
 inline std::size_t& gc_threshold() {
-    static std::size_t t = 64;
+    static std::size_t t = 4096;
     return t;
 }
 
 struct GCPtrBase {
     GCHeader* header = nullptr;
+    std::size_t root_index = 0;
 };
 
 inline std::vector<GCPtrBase*>& roots() {
@@ -38,22 +45,30 @@ inline std::vector<GCPtrBase*>& roots() {
 }
 
 inline void register_root(GCPtrBase* p) {
+    p->root_index = roots().size();
     roots().push_back(p);
 }
 
 inline void unregister_root(GCPtrBase* p) {
     auto& r = roots();
-    auto it = std::find(r.begin(), r.end(), p);
-    if (it != r.end()) {
-        *it = r.back();
+    const std::size_t index = p->root_index;
+    if (index < r.size() && r[index] == p) {
+        GCPtrBase* last = r.back();
+        r[index] = last;
+        last->root_index = index;
         r.pop_back();
     }
 }
 
+inline std::vector<GCHeader*>& mark_stack() {
+    static std::vector<GCHeader*> stack;
+    return stack;
+}
+
 inline void mark(GCHeader* h) {
     if (!h || h->marked) return;
+    mark_stack().push_back(h);
     h->marked = true;
-    h->trace();
 }
 
 inline void sweep() {
@@ -63,6 +78,7 @@ inline void sweep() {
             GCHeader* garbage = *cur;
             *cur = garbage->next;
             --live_count();
+            live_bytes() -= garbage->allocation_size;
             delete garbage;
         } else {
             (*cur)->marked = false;
@@ -72,10 +88,20 @@ inline void sweep() {
 }
 
 inline void collect() {
+    auto& stack = mark_stack();
+    stack.clear();
     for (auto* r : roots())
         if (r->header) mark(r->header);
+    while (!stack.empty()) {
+        GCHeader* h = stack.back();
+        stack.pop_back();
+        h->trace();
+    }
     sweep();
-    gc_threshold() = std::max<std::size_t>(live_count() * 2, 64);
+    const std::size_t bytes = live_bytes();
+    gc_threshold() = bytes > static_cast<std::size_t>(-1) / 2
+        ? static_cast<std::size_t>(-1)
+        : std::max<std::size_t>(bytes * 2, 4096);
 }
 
 template <typename T>
@@ -130,11 +156,18 @@ member_ptr<T>& member_ptr<T>::operator=(const gc_ptr<T>& p) {
 
 template <typename T, typename... Args>
 gc_ptr<T> gc_new(Args&&... args) {
-    if (live_count() >= gc_threshold()) collect();
+    const std::size_t allocation_size = sizeof(Box<T>);
+    const std::size_t bytes = live_bytes();
+    if (bytes >= gc_threshold() ||
+        allocation_size > gc_threshold() - bytes)
+        collect();
+
     auto* box = new Box<T>(std::forward<Args>(args)...);
+    box->allocation_size = allocation_size;
     box->next = heap_head();
     heap_head() = box;
     ++live_count();
+    live_bytes() += allocation_size;
     return gc_ptr<T>(box);
 }
 
