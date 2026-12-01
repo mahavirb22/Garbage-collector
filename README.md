@@ -10,6 +10,7 @@ arbitrary C++ programs.
 ```text
 include/minigc/minigc.hpp  Public header-only library
 examples/demo.cpp          Interactive demonstrations
+examples/managed_graph.cpp Program-integration example
 tests/test_gc.cpp          Automated behavior tests
 docs/design.md             Design and complexity notes
 CMakeLists.txt             Build and CTest configuration
@@ -51,6 +52,26 @@ int main() {
     auto root = minigc::gc_new<Node>(42);
     minigc::collect();
 }
+```
+
+## Using MiniGC in a program
+
+MiniGC is not a drop-in collector for arbitrary C++ code. It manages only
+objects created with `gc_new`. To manage a type, represent GC-owned references
+with `member_ptr` and implement `gc_trace()` to visit those references. Keep
+objects that should stay alive in `gc_ptr` roots. Ordinary stack variables,
+raw pointers, `new`, and standard smart pointers are not tracked by MiniGC.
+
+The [managed graph example](examples/managed_graph.cpp) models an application
+that depends on a database and logger. The child handles leave scope, but both
+objects stay alive while reachable from the application root. Once that root
+leaves scope, the next collection reclaims the whole graph.
+
+To compile and run that example directly on Windows with MinGW:
+
+```powershell
+g++ -std=c++17 -Iinclude examples\managed_graph.cpp -o managed_graph.exe
+.\managed_graph.exe
 ```
 
 See [docs/design.md](docs/design.md) for the object model, algorithm,

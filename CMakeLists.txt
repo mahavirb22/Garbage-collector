@@ -10,6 +10,9 @@ target_compile_features(minigc INTERFACE cxx_std_17)
 add_executable(minigc_demo examples/demo.cpp)
 target_link_libraries(minigc_demo PRIVATE minigc)
 
+add_executable(minigc_managed_graph examples/managed_graph.cpp)
+target_link_libraries(minigc_managed_graph PRIVATE minigc)
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(minigc_tests tests/test_gc.cpp)
