@@ -1,0 +1,67 @@
+we have to implement the idea for design and analysis of algorithm was : implement garbage collection in c++ , we all know java has in built garbage collection , need to implement in cpp. we can't actually implement compiler.
+we need to implement one cpp library by own and if we implement that library in cpp code that checks if any object is not being used in overall code then free that object like this is the project idea to be implement..
+SO THINK ON THIS AND EXPLAIN THE IDEA IN DETAIL.
+
+That diagram's the whole ballgame, so let's build from it.
+
+The actual hard problem isn't the algorithm — it's finding the roots
+
+Mark-and-sweep itself is a solved problem: graph reachability. Start from a known set of "definitely alive" pointers, walk everything they reach, free whatever you didn't touch. Any sophomore DS course covers that traversal. The reason Java's GC works and C++ doesn't have one baked in is that the JVM's compiler and runtime know exactly which stack slots and registers hold references at any instant. Pure C++ gives you zero of that. The compiler doesn't tell your library which bytes on the stack are pointers — that's the entire problem you're solving, not a detail.
+
+There are exactly two ways around this without touching the compiler:
+
+Conservative scanning (what Boehm-Demers-Weiser GC does) — scan the raw stack memory word-by-word, treat anything that looks like a pointer into your heap as a root. Works without any API discipline from the programmer, but it's platform/ABI-dependent, needs tricks like setjmp to force register spills, and can be classified as UB-adjacent since you're reading arbitrary stack bytes as pointers.
+Precise RAII tracking — force every reference to a GC-managed object through a wrapper type whose constructor/destructor register/unregister it as a root. Zero platform hacks, 100% precise, the tradeoff is the programmer has to use your types instead of raw pointers.
+
+For a DAA project, go with option 2. It's portable, it's provably correct, and it keeps the graded content where it belongs — the reachability algorithm — instead of you debugging inline assembly on submission day. This is also exactly the pattern Chromium's Oilpan GC and V8's cppgc use in production C++ (they call it Persistent<T> for roots vs Member<T> for heap-internal edges), so you're not improvising, you're implementing a known, respected design.
+
+Architecture — four pieces
+
+gc_ptr<T> — your root type. Lives on the stack/globals. Constructor pushes itself into a global roots vector, destructor pops itself out. This is what the diagram calls "root (stack)."
+member_ptr<T> — your heap-internal edge type. Used only inside classes that live on the GC heap. Does not register as a root — it only gets visited when its owning object is traced. This is the piece that makes cycles collectible: a member_ptr pointing at you doesn't keep you alive on its own.
+Box<T> — the actual heap allocation unit. Wraps your object plus a mark bit and an intrusive next pointer threading every live allocation into one big linked list (that's your whole heap registry — no separate container needed).
+trace() — every GC-managed class implements gc_trace(), calling .trace() on each member_ptr member. This is how the collector discovers edges without a compiler telling it your object's layout.
+
+The algorithm — and why the diagram looks the way it does
+
+Model your heap as a directed graph: nodes = allocated objects, edges = member_ptr references between them. The root set (your gc_ptr instances) are the graph's entry points. Collection is DFS/BFS reachability from those entry points:
+
+mark(root) for every root
+mark(h): if h.marked, stop; else h.marked = true; recurse into h.trace()
+sweep: walk the intrusive object list, free anything unmarked
+
+That's the whole diagram: root reaches A reaches B, all three get marked, kept. C and D reference each other — a real edge exists between them — but nothing from the root set reaches into that cluster, so mark() never visits them. Sweep frees both. Reference counting cannot do this: A refcount only tracks "how many things point at me," not "can I be reached from something alive." C and D each hold a live reference to the other, so under shared_ptr semantics their count never drops to zero — permanent leak. Tracing doesn't care about incoming edge count, only reachability, so cycles fall out for free.
+
+Complexity — the part your report actually needs
+
+Mark phase: O(V + E) — every object visited once (mark bit gives O(1) revisit check, no separate hash set needed), every edge walked once via trace().
+Sweep phase: O(N) — one pass over the intrusive list, N = total objects.
+Per-collection cost: O(N + E), asymptotically identical to what the JVM does internally.
+Amortized allocation cost: trigger collect() only when live count crosses a threshold, then double the threshold (threshold = live_count * 2 after each collection). Same accounting argument as dynamic array doubling — you can charge each gc_new call a constant amount of "collection debt" and never go negative, giving O(1) amortized per allocation. This is a clean, gradeable amortized-analysis section for your report.
+Reference counting comparison: O(1) worst-case per assignment, but incomplete — it needs a supplementary cycle detector (Bacon's synchronous trial-deletion algorithm is the canonical one) to match what mark-and-sweep gives you natively. Worth a paragraph in your writeup as the "why not just use shared_ptr" justification.
+
+The code — built and verified, not pseudocode
+
+I implemented this and ran it. Two files: the library and a demo that builds an actual reference cycle and proves it gets collected.
+
+Build it: g++ -std=c++17 demo.cpp -o demo && ./demo. Actual output from the run:
+
+--- cycle test (shared_ptr would leak this) ---
+live before collect: 2
+  destroying node 2
+  destroying node 1
+live after collect: 0
+
+--- transitive reachability test ---
+survived: keep->val=100 keep->next->val=200
+
+First block: a and b point at each other, both roots go out of scope, collect() runs, both get destroyed — a cycle shared_ptr would leak forever. Second block: an object reachable only through another object survives even after its own root left scope — proving the sweep isn't just "did a gc_ptr disappear," it's real transitive reachability.
+
+What to put in the DAA report
+
+Correctness argument: soundness (mark-phase never frees anything reachable — it's a straight reachability proof) and completeness (sweep reclaims all unreachable objects, cyclic or not — the actual advance over refcounting).
+Complexity table: mark O(V+E), sweep O(N), amortized alloc O(1) with the doubling-threshold accounting proof.
+A "why not shared_ptr" section citing the cycle problem and Bacon's trial-deletion algorithm as the refcounting-side fix.
+The cycle-vs-reachable demo output above as your empirical evidence.
+
+Next move: benchmark this against shared_ptr on two workloads — a pure acyclic linked structure (refcounting should win on latency) and a cyclic one (refcounting should leak, yours shouldn't). That gives you real numbers instead of just asymptotic claims, and it's the single thing that'll make this project stand out over "implemented mark-sweep, here's the theory." Want me to build that benchmark harness next?
