@@ -11,6 +11,7 @@ arbitrary C++ programs.
 include/minigc/minigc.hpp  Public header-only library
 examples/demo.cpp          Interactive demonstrations
 examples/managed_graph.cpp Program-integration example
+examples/simple_program.cpp Beginner-friendly usage example
 tests/test_gc.cpp          Automated behavior tests
 docs/design.md             Design and complexity notes
 CMakeLists.txt             Build and CTest configuration
@@ -67,11 +68,15 @@ that depends on a database and logger. The child handles leave scope, but both
 objects stay alive while reachable from the application root. Once that root
 leaves scope, the next collection reclaims the whole graph.
 
+For a smaller example, [simple_program.cpp](examples/simple_program.cpp) creates
+two linked messages, collects while the first is still a root, then collects
+again after that root leaves scope.
+
 To compile and run that example directly on Windows with MinGW:
 
 ```powershell
-g++ -std=c++17 -Iinclude examples\managed_graph.cpp -o managed_graph.exe
-.\managed_graph.exe
+g++ -std=c++17 -Iinclude examples\simple_program.cpp -o simple_program.exe
+.\simple_program.exe
 ```
 
 See [docs/design.md](docs/design.md) for the object model, algorithm,

@@ -13,6 +13,9 @@ target_link_libraries(minigc_demo PRIVATE minigc)
 add_executable(minigc_managed_graph examples/managed_graph.cpp)
 target_link_libraries(minigc_managed_graph PRIVATE minigc)
 
+add_executable(minigc_simple_program examples/simple_program.cpp)
+target_link_libraries(minigc_simple_program PRIVATE minigc)
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(minigc_tests tests/test_gc.cpp)
